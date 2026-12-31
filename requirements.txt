@@ -3,3 +3,5 @@ gunicorn
 pypdf
 pypdfium2
 Pillow
+pdfplumber
+reportlab
