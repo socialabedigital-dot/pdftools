@@ -308,4 +308,26 @@ def compare_pdf():
 @app.route("/tool/pdf-to-markdown", methods=["POST"])
 def pdf_to_markdown():
     reader = PdfReader(save_upload(request.files["file"]))
-    md = "\n\n".join(f"## Page {i+1}\n\n{p.extract
+    md = "\n\n".join(
+        f"## Page {i+1}\n\n{p.extract_text() or ''}"
+        for i, p in enumerate(reader.pages)
+    )
+    return send_file(
+        io.BytesIO(md.encode("utf-8")),
+        mimetype="text/markdown",
+        as_attachment=True,
+        download_name="output.md",
+    )
+
+
+@app.route("/tool/<tool_name>", methods=["POST"])
+def fallback_tools(tool_name):
+    return render_template(
+        "index.html",
+        output=f"{tool_name} requires extra server binary (LibreOffice/Tesseract) or API key on Render.",
+    )
+
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 5000))
+    app.run(host="0.0.0.0", port=port)
