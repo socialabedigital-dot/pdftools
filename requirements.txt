@@ -1,5 +1,5 @@
-Flask
-pypdf
+flask
 gunicorn
 pypdf
-pdf2docx
+pypdfium2
+Pillow
