@@ -2,12 +2,14 @@ import csv
 import difflib
 import io
 import os
+import subprocess
 import zipfile
 from flask import Flask, render_template, request, send_file
 from pypdf import PdfReader, PdfWriter
 import pypdfium2 as pdfium
 from PIL import Image
 import pdfplumber
+from reportlab.pdfgen import canvas
 
 app = Flask(__name__)
 UPLOAD_FOLDER = "uploads"
@@ -33,6 +35,23 @@ def parse_pages(spec, total):
     return idxs
 
 
+def libreoffice_convert(input_path, target_ext):
+    subprocess.run(
+        [
+            "libreoffice",
+            "--headless",
+            "--convert-to",
+            target_ext,
+            input_path,
+            "--outdir",
+            OUTPUT_FOLDER,
+        ],
+        check=True,
+    )
+    base = os.path.splitext(os.path.basename(input_path))[0]
+    return os.path.join(OUTPUT_FOLDER, f"{base}.{target_ext}")
+
+
 @app.route("/")
 def index():
     return render_template("index.html", output=None)
@@ -40,8 +59,7 @@ def index():
 
 @app.route("/tool/extract-text", methods=["POST"])
 def extract_text():
-    f = request.files["file"]
-    reader = PdfReader(save_upload(f))
+    reader = PdfReader(save_upload(request.files["file"]))
     text = "\n\n".join(p.extract_text() or "" for p in reader.pages)
     return render_template("index.html", output=text)
 
@@ -128,6 +146,15 @@ def jpg_to_pdf():
     return send_file(out, as_attachment=True)
 
 
+@app.route("/tool/word-to-pdf", methods=["POST"])
+@app.route("/tool/ppt-to-pdf", methods=["POST"])
+@app.route("/tool/excel-to-pdf", methods=["POST"])
+def office_to_pdf():
+    path = save_upload(request.files["file"])
+    out = libreoffice_convert(path, "pdf")
+    return send_file(out, as_attachment=True)
+
+
 @app.route("/tool/pdf-to-jpg", methods=["POST"])
 def pdf_to_jpg():
     doc = pdfium.PdfDocument(save_upload(request.files["file"]))
@@ -142,8 +169,15 @@ def pdf_to_jpg():
     return send_file(buf, mimetype="application/zip", as_attachment=True, download_name="pages_jpg.zip")
 
 
+@app.route("/tool/pdf-to-word", methods=["POST"])
+def pdf_to_word_lo():
+    path = save_upload(request.files["file"])
+    out = libreoffice_convert(path, "docx")
+    return send_file(out, as_attachment=True)
+
+
 @app.route("/tool/pdf-to-excel", methods=["POST"])
-def pdf_to_excel():
+def pdf_to_excel_lo():
     path = save_upload(request.files["file"])
     buf = io.StringIO()
     writer = csv.writer(buf)
@@ -152,8 +186,12 @@ def pdf_to_excel():
             for table in page.extract_tables() or []:
                 for row in table:
                     writer.writerow(row)
-    out_bytes = io.BytesIO(buf.getvalue().encode("utf-8"))
-    return send_file(out_bytes, mimetype="text/csv", as_attachment=True, download_name="tables.csv")
+    return send_file(
+        io.BytesIO(buf.getvalue().encode("utf-8")),
+        mimetype="text/csv",
+        as_attachment=True,
+        download_name="tables.csv",
+    )
 
 
 @app.route("/tool/rotate-pdf", methods=["POST"])
@@ -167,6 +205,72 @@ def rotate_pdf():
     out = os.path.join(OUTPUT_FOLDER, "rotated.pdf")
     writer.write(out)
     return send_file(out, as_attachment=True)
+
+
+@app.route("/tool/page-numbers", methods=["POST"])
+def page_numbers():
+    reader = PdfReader(save_upload(request.files["file"]))
+    writer = PdfWriter()
+    for i, page in enumerate(reader.pages, 1):
+        w, h = float(page.mediabox.width), float(page.mediabox.height)
+        packet = io.BytesIO()
+        c = canvas.Canvas(packet, pagesize=(w, h))
+        c.setFont("Helvetica", 10)
+        c.drawString(w / 2 - 15, 20, f"Page {i}")
+        c.save()
+        packet.seek(0)
+        page.merge_page(PdfReader(packet).pages[0])
+        writer.add_page(page)
+    out = os.path.join(OUTPUT_FOLDER, "numbered.pdf")
+    writer.write(out)
+    return send_file(out, as_attachment=True)
+
+
+@app.route("/tool/watermark", methods=["POST"])
+def watermark():
+    text = request.form.get("text", "CONFIDENTIAL")
+    reader = PdfReader(save_upload(request.files["file"]))
+    writer = PdfWriter()
+    for page in reader.pages:
+        w, h = float(page.mediabox.width), float(page.mediabox.height)
+        packet = io.BytesIO()
+        c = canvas.Canvas(packet, pagesize=(w, h))
+        c.setFont("Helvetica-Bold", 40)
+        c.setFillColorRGB(0.6, 0.6, 0.6, alpha=0.3)
+        c.saveState()
+        c.translate(w / 2, h / 2)
+        c.rotate(45)
+        c.drawCentredString(0, 0, text)
+        c.restoreState()
+        c.save()
+        packet.seek(0)
+        page.merge_page(PdfReader(packet).pages[0])
+        writer.add_page(page)
+    out = os.path.join(OUTPUT_FOLDER, "watermarked.pdf")
+    writer.write(out)
+    return send_file(out, as_attachment=True)
+
+
+@app.route("/tool/crop-pdf", methods=["POST"])
+def crop_pdf():
+    reader = PdfReader(save_upload(request.files["file"]))
+    writer = PdfWriter()
+    margin = 36
+    for page in reader.pages:
+        page.mediabox.lower_left = (float(page.mediabox.left) + margin, float(page.mediabox.bottom) + margin)
+        page.mediabox.upper_right = (float(page.mediabox.right) - margin, float(page.mediabox.top) - margin)
+        writer.add_page(page)
+    out = os.path.join(OUTPUT_FOLDER, "cropped.pdf")
+    writer.write(out)
+    return send_file(out, as_attachment=True)
+
+
+@app.route("/tool/pdf-forms", methods=["POST"])
+def pdf_forms():
+    reader = PdfReader(save_upload(request.files["file"]))
+    fields = reader.get_form_text_fields()
+    out_text = "\n".join(f"{k}: {v}" for k, v in fields.items()) if fields else "No fillable form fields found."
+    return render_template("index.html", output=out_text)
 
 
 @app.route("/tool/unlock-pdf", methods=["POST"])
@@ -204,18 +308,4 @@ def compare_pdf():
 @app.route("/tool/pdf-to-markdown", methods=["POST"])
 def pdf_to_markdown():
     reader = PdfReader(save_upload(request.files["file"]))
-    md = "\n\n".join(f"## Page {i+1}\n\n{p.extract_text() or ''}" for i, p in enumerate(reader.pages))
-    return send_file(io.BytesIO(md.encode("utf-8")), mimetype="text/markdown", as_attachment=True, download_name="output.md")
-
-
-@app.route("/tool/<tool_name>", methods=["POST"])
-def fallback_tools(tool_name):
-    return render_template(
-        "index.html",
-        output=f"{tool_name} requires extra server binary (LibreOffice/Tesseract) or API key on Render."
-    )
-
-
-if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 5000))
-    app.run(host="0.0.0.0", port=port)
+    md = "\n\n".join(f"## Page {i+1}\n\n{p.extract
