@@ -4,7 +4,7 @@ import io
 import os
 import subprocess
 import zipfile
-from flask import Flask, render_template, request, send_file
+from flask import Flask, Response, render_template, request, send_file
 from pypdf import PdfReader, PdfWriter
 import pypdfium2 as pdfium
 from PIL import Image
@@ -55,6 +55,25 @@ def libreoffice_convert(input_path, target_ext):
 @app.route("/")
 def index():
     return render_template("index.html", output=None)
+
+
+@app.route("/robots.txt")
+def robots_txt():
+    content = "User-agent: *\nAllow: /\nSitemap: https://socialabe.com/sitemap.xml\n"
+    return Response(content, mimetype="text/plain")
+
+
+@app.route("/sitemap.xml")
+def sitemap_xml():
+    xml = """<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>https://socialabe.com/</loc>
+    <changefreq>weekly</changefreq>
+    <priority>1.0</priority>
+  </url>
+</urlset>"""
+    return Response(xml, mimetype="application/xml")
 
 
 @app.route("/tool/extract-text", methods=["POST"])
